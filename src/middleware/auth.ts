@@ -92,12 +92,97 @@ async function ensureBootstrapOrgAndRoles() {
   return { org, adminRole };
 }
 
+const DEMO_ROLE_MAP: Record<
+  'admin' | 'manager' | 'staff',
+  { uid: string; email: string; fullName: string; roleCode: string; fallbackRoleName: string }
+> = {
+  admin: {
+    uid: 'demo-nexora-admin',
+    email: 'admin@nexora.local',
+    fullName: 'Administrator',
+    roleCode: 'admin',
+    fallbackRoleName: 'System Administrator',
+  },
+  manager: {
+    uid: 'demo-nexora-manager',
+    email: 'manager@nexora.local',
+    fullName: 'Operations Manager',
+    roleCode: 'inventory_manager',
+    fallbackRoleName: 'Operations Manager',
+  },
+  staff: {
+    uid: 'demo-nexora-staff',
+    email: 'staff@nexora.local',
+    fullName: 'Operations Staff',
+    roleCode: 'warehouse_op',
+    fallbackRoleName: 'Operations Staff',
+  },
+};
+
 export const requireAuth = async (
   req: AuthRequest,
   res: Response,
   next: NextFunction,
 ): Promise<void> => {
   const authHeader = req.headers.authorization;
+  const demoRoleHeader = String(req.headers['x-nexora-role'] ?? '').trim().toLowerCase();
+
+  // Temporary direct role entry (Admin / Manager / Staff) backed by real DB records
+  if (
+    (!authHeader || !authHeader.startsWith('Bearer ')) &&
+    (demoRoleHeader === 'admin' || demoRoleHeader === 'manager' || demoRoleHeader === 'staff')
+  ) {
+    try {
+      const cfg = DEMO_ROLE_MAP[demoRoleHeader];
+      const { org, adminRole } = await ensureBootstrapOrgAndRoles();
+      const targetRole =
+        (await db.select().from(roles).where(eq(roles.code, cfg.roleCode)).limit(1))[0] ?? adminRole;
+
+      const existingUsers = await db.select().from(users).where(eq(users.uid, cfg.uid)).limit(1);
+      let userRow = existingUsers[0];
+      if (!userRow) {
+        const inserted = await db
+          .insert(users)
+          .values({
+            uid: cfg.uid,
+            email: cfg.email,
+            fullName: cfg.fullName,
+            organizationId: org.id,
+            roleId: targetRole.id,
+            isActive: true,
+          })
+          .onConflictDoUpdate({
+            target: users.uid,
+            set: { roleId: targetRole.id, lastLoginAt: new Date() },
+          })
+          .returning();
+        userRow = inserted[0];
+      } else if (userRow.roleId !== targetRole.id) {
+        await db
+          .update(users)
+          .set({ roleId: targetRole.id, lastLoginAt: new Date() })
+          .where(eq(users.id, userRow.id));
+      }
+
+      req.userContext = {
+        id: userRow.id,
+        uid: userRow.uid,
+        email: userRow.email,
+        fullName: userRow.fullName,
+        organizationId: userRow.organizationId ?? org.id,
+        roleCode: targetRole?.code ?? cfg.roleCode,
+        roleName: targetRole?.name ?? cfg.fallbackRoleName,
+        permissions: targetRole?.permissionsJson ?? ['*'],
+      };
+      next();
+      return;
+    } catch (error) {
+      console.error('Role session error:', error);
+      res.status(500).json({ error: 'Unable to initialize role session.' });
+      return;
+    }
+  }
+
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Unauthorized: Missing authentication token' });
     return;

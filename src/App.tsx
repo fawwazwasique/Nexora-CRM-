@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  ArrowLeftRight,
   BarChart3,
   Boxes,
   FileSpreadsheet,
   Film,
   LayoutDashboard,
-  LogOut,
   Menu,
   Receipt,
   Settings,
@@ -15,7 +14,13 @@ import {
   Truck,
   X,
 } from 'lucide-react';
-import { auth, authFetch, logOut } from './lib/firebase.ts';
+import {
+  authFetch,
+  clearActiveDemoRole,
+  getActiveDemoRole,
+  setActiveDemoRole,
+  type DemoRoleId,
+} from './lib/firebase.ts';
 import { LoginView } from './components/LoginView.tsx';
 import { ControlTowerView } from './components/ControlTowerView.tsx';
 import { InventoryView } from './components/InventoryView.tsx';
@@ -39,30 +44,44 @@ type NavId =
   | 'brand_video'
   | 'admin';
 
-const NAV_ITEMS: Array<{ id: NavId; label: string; icon: typeof LayoutDashboard }> = [
-  { id: 'control_tower', label: 'Control Tower', icon: LayoutDashboard },
-  { id: 'inventory', label: 'Inventory Engine', icon: Boxes },
-  { id: 'procurement', label: 'Procurement', icon: ShoppingCart },
-  { id: 'sales', label: 'CRM & Sales', icon: TrendingUp },
-  { id: 'warehouse', label: 'Warehouse & Freight', icon: Truck },
-  { id: 'finance', label: 'Finance & AR', icon: Receipt },
-  { id: 'data_hub', label: 'Data Hub', icon: FileSpreadsheet },
-  { id: 'ai', label: 'AI & Forecasting', icon: BarChart3 },
-  { id: 'brand_video', label: 'Brand Video', icon: Film },
-  { id: 'admin', label: 'Admin & Audit', icon: Settings },
+const NAV_ITEMS: Array<{
+  id: NavId;
+  label: string;
+  icon: typeof LayoutDashboard;
+  roles: DemoRoleId[];
+}> = [
+  { id: 'control_tower', label: 'Control Tower', icon: LayoutDashboard, roles: ['admin', 'manager', 'staff'] },
+  { id: 'inventory', label: 'Inventory Engine', icon: Boxes, roles: ['admin', 'manager', 'staff'] },
+  { id: 'procurement', label: 'Procurement', icon: ShoppingCart, roles: ['admin', 'manager'] },
+  { id: 'sales', label: 'CRM & Sales', icon: TrendingUp, roles: ['admin', 'manager', 'staff'] },
+  { id: 'warehouse', label: 'Warehouse & Freight', icon: Truck, roles: ['admin', 'manager', 'staff'] },
+  { id: 'finance', label: 'Finance & AR', icon: Receipt, roles: ['admin', 'manager'] },
+  { id: 'data_hub', label: 'Data Hub', icon: FileSpreadsheet, roles: ['admin', 'manager'] },
+  { id: 'ai', label: 'AI & Forecasting', icon: BarChart3, roles: ['admin', 'manager'] },
+  { id: 'brand_video', label: 'Brand Video', icon: Film, roles: ['admin', 'manager', 'staff'] },
+  { id: 'admin', label: 'Admin & Audit', icon: Settings, roles: ['admin'] },
 ];
 
+const ROLE_LABELS: Record<DemoRoleId, string> = {
+  admin: 'Admin',
+  manager: 'Manager',
+  staff: 'Staff',
+};
+
 export default function App() {
-  const [fbUser, setFbUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
+  const [role, setRole] = useState<DemoRoleId | null>(() => getActiveDemoRole());
   const [session, setSession] = useState<any>(null);
   const [sessionErr, setSessionErr] = useState<string | null>(null);
   const [activeNav, setActiveNav] = useState<NavId>('control_tower');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const fetchSession = async () => {
+  const visibleNavItems = role ? NAV_ITEMS.filter((item) => item.roles.includes(role)) : NAV_ITEMS;
+
+  const fetchSession = async (targetRole: DemoRoleId) => {
     setSessionErr(null);
+    setSession(null);
     try {
+      setActiveDemoRole(targetRole);
       const res = await authFetch('/api/session');
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
@@ -75,47 +94,58 @@ export default function App() {
   };
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (u) => {
-      setFbUser(u);
-      setAuthReady(true);
-      if (u) {
-        fetchSession();
-      } else {
-        setSession(null);
-      }
-    });
-    return () => unsub();
-  }, []);
+    if (role) {
+      fetchSession(role);
+    }
+  }, [role]);
 
-  if (!authReady) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-white gap-4">
-        <img
-          src="/assets/aistudio/NEXORA_LOGO_838f0eca.jpg"
-          alt="NEXORA — Business Intelligence Suite"
-          className="h-24 w-auto object-contain"
-        />
-        <span className="text-sm text-slate-500">Loading workspace...</span>
-      </div>
-    );
-  }
+  const handleSelectRole = (nextRole: DemoRoleId) => {
+    setActiveDemoRole(nextRole);
+    const allowed = NAV_ITEMS.filter((i) => i.roles.includes(nextRole));
+    if (!allowed.some((i) => i.id === activeNav)) {
+      setActiveNav('control_tower');
+    }
+    setRole(nextRole);
+  };
 
-  if (!fbUser) {
-    return <LoginView onSignedIn={() => {}} />;
+  const handleSwitchRole = () => {
+    clearActiveDemoRole();
+    setSession(null);
+    setSessionErr(null);
+    setMobileMenuOpen(false);
+    setRole(null);
+  };
+
+  const navigateTo = (id: NavId) => {
+    setActiveNav(id);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  if (!role) {
+    return <LoginView onSelectRole={handleSelectRole} />;
   }
 
   if (sessionErr && !session) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-nexora-canvas p-6">
-        <div className="max-w-md w-full bg-white border border-nexora-border rounded-lg p-6 space-y-4">
-          <h2 className="font-display text-lg font-semibold text-nexora-navy">Workspace Initialization Error</h2>
+        <div className="max-w-md w-full bg-white border border-nexora-border rounded-xl p-6 space-y-4 nexora-panel-in">
+          <h2 className="font-display text-lg font-semibold text-nexora-navy">
+            Workspace Initialization Error
+          </h2>
           <p className="text-sm text-red-700">{sessionErr}</p>
           <div className="flex gap-2">
-            <button onClick={fetchSession} className="px-4 py-2 text-xs font-medium bg-nexora-navy hover:bg-nexora-navy-hover text-white rounded cursor-pointer transition-colors">
+            <button
+              onClick={() => fetchSession(role)}
+              className="nexora-press px-4 py-2 text-xs font-medium bg-nexora-navy hover:bg-nexora-navy-hover text-white rounded cursor-pointer"
+            >
               Retry
             </button>
-            <button onClick={() => logOut()} className="px-4 py-2 text-xs font-medium bg-white border border-nexora-border rounded cursor-pointer hover:bg-nexora-canvas">
-              Sign out
+            <button
+              onClick={handleSwitchRole}
+              className="nexora-press px-4 py-2 text-xs font-medium bg-white border border-nexora-border rounded cursor-pointer hover:bg-nexora-canvas"
+            >
+              Change Role
             </button>
           </div>
         </div>
@@ -125,18 +155,22 @@ export default function App() {
 
   if (!session) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-white gap-4">
+      <div className="min-h-screen flex flex-col items-center justify-center bg-white gap-5 nexora-fade-up">
         <img
           src="/assets/aistudio/NEXORA_LOGO_838f0eca.jpg"
           alt="NEXORA — Business Intelligence Suite"
-          className="h-24 w-auto object-contain"
+          className="h-24 w-auto object-contain nexora-logo-enter"
         />
-        <span className="text-sm text-slate-500">Preparing workspace and reconciling inventory ledger...</span>
+        <div className="w-48 h-1 bg-nexora-border rounded-full nexora-sweep-bar" />
+        <span className="text-xs font-medium text-slate-500">
+          Loading {ROLE_LABELS[role]} workspace...
+        </span>
       </div>
     );
   }
 
-  const activeItem = NAV_ITEMS.find((n) => n.id === activeNav)!;
+  const activeItem =
+    visibleNavItems.find((n) => n.id === activeNav) ?? visibleNavItems[0];
   const whList = session.warehouses ?? [];
 
   return (
@@ -151,38 +185,47 @@ export default function App() {
           />
         </div>
 
-        <nav className="flex-1 px-3 py-4 space-y-0.5 overflow-y-auto">
-          {NAV_ITEMS.map((item) => {
+        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
-            const active = activeNav === item.id;
+            const active = activeItem.id === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveNav(item.id)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                onClick={() => navigateTo(item.id)}
+                className={`nexora-press relative w-full flex items-center gap-3 px-3.5 py-2.5 text-sm rounded-md whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-nexora-ocean/40 text-white font-medium'
-                    : 'text-slate-300/80 hover:text-white hover:bg-nexora-deep'
+                    ? 'bg-nexora-ocean/45 text-white font-medium'
+                    : 'text-slate-300/80 hover:text-white hover:bg-nexora-deep hover:translate-x-0.5'
                 }`}
               >
-                <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-nexora-teal' : ''}`} />
+                {active && (
+                  <span className="nexora-indicator-in absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-nexora-teal" />
+                )}
+                <Icon
+                  className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+                    active ? 'text-nexora-teal scale-105' : ''
+                  }`}
+                />
                 <span>{item.label}</span>
               </button>
             );
           })}
         </nav>
 
-        <div className="p-4 border-t border-white/10 text-xs">
-          <div className="text-white font-medium truncate">{session.user?.fullName}</div>
-          <div className="text-slate-400 truncate mt-0.5">{session.organization?.name}</div>
+        <div className="p-4 border-t border-white/10 text-xs space-y-2.5">
+          <div>
+            <div className="text-white font-medium truncate">{ROLE_LABELS[role]} Mode</div>
+            <div className="text-slate-400 truncate mt-0.5">{session.organization?.name}</div>
+          </div>
           <button
             type="button"
-            onClick={() => logOut()}
-            className="mt-3 flex items-center gap-2 text-slate-300/80 hover:text-nexora-teal transition-colors cursor-pointer"
+            onClick={handleSwitchRole}
+            className="nexora-press w-full flex items-center justify-center gap-2 px-3 py-2 rounded-md bg-white/10 hover:bg-nexora-teal hover:text-nexora-navy text-slate-200 font-medium cursor-pointer"
           >
-            <LogOut className="w-3.5 h-3.5" />
-            Sign out
+            <ArrowLeftRight className="w-3.5 h-3.5" />
+            Switch Role
           </button>
         </div>
       </aside>
@@ -190,69 +233,95 @@ export default function App() {
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="fixed inset-0 bg-nexora-navy/60" onClick={() => setMobileMenuOpen(false)} />
-          <div className="relative w-64 max-w-xs bg-nexora-navy text-slate-300 flex flex-col">
+          <div
+            className="fixed inset-0 bg-nexora-navy/60 nexora-backdrop-in"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <div className="relative w-64 max-w-xs bg-nexora-navy text-slate-300 flex flex-col nexora-drawer-in">
             <div className="h-[68px] px-4 bg-white flex items-center justify-between border-b border-nexora-border">
               <img
                 src="/assets/aistudio/NEXORA_LOGO_838f0eca.jpg"
                 alt="NEXORA — Business Intelligence Suite"
                 className="h-12 w-auto object-contain"
               />
-              <button onClick={() => setMobileMenuOpen(false)} className="text-nexora-navy p-1 cursor-pointer" aria-label="Close navigation">
+              <button
+                onClick={() => setMobileMenuOpen(false)}
+                className="nexora-press text-nexora-navy p-1 cursor-pointer"
+                aria-label="Close navigation"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="flex-1 p-3 space-y-1">
-              {NAV_ITEMS.map((item) => {
+            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+              {visibleNavItems.map((item) => {
                 const Icon = item.icon;
-                const active = activeNav === item.id;
+                const active = activeItem.id === item.id;
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => {
-                      setActiveNav(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm rounded-md cursor-pointer ${
-                      active ? 'bg-nexora-ocean/40 text-white font-medium' : 'text-slate-300/80 hover:text-white'
+                    onClick={() => navigateTo(item.id)}
+                    className={`nexora-press relative w-full flex items-center gap-3 px-3.5 py-2.5 text-sm rounded-md cursor-pointer ${
+                      active
+                        ? 'bg-nexora-ocean/45 text-white font-medium'
+                        : 'text-slate-300/80 hover:text-white hover:bg-nexora-deep'
                     }`}
                   >
+                    {active && (
+                      <span className="nexora-indicator-in absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-nexora-teal" />
+                    )}
                     <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-nexora-teal' : ''}`} />
                     <span>{item.label}</span>
                   </button>
                 );
               })}
             </nav>
+            <div className="p-4 border-t border-white/10">
+              <button
+                type="button"
+                onClick={handleSwitchRole}
+                className="nexora-press w-full flex items-center justify-center gap-2 px-3 py-2 text-xs rounded-md bg-white/10 hover:bg-nexora-teal hover:text-nexora-navy text-slate-200 font-medium cursor-pointer"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" />
+                Switch Role ({ROLE_LABELS[role]})
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        <header className="h-[72px] bg-white border-b border-nexora-border px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-30">
+        <header className="h-[72px] bg-white/95 backdrop-blur border-b border-nexora-border px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-1.5 text-nexora-navy hover:text-nexora-teal-dark cursor-pointer"
+              className="nexora-press lg:hidden p-1.5 text-nexora-navy hover:text-nexora-teal-dark cursor-pointer"
               aria-label="Open navigation"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="text-sm text-slate-500 truncate">
+            <div key={activeItem.id} className="nexora-fade-right text-sm text-slate-500 truncate">
               <span>{session.organization?.name}</span>
               <span className="mx-2 text-nexora-teal">/</span>
               <span className="font-semibold text-nexora-navy">{activeItem.label}</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-4 text-xs text-slate-600 shrink-0">
-            <span className="hidden sm:inline">{session.user?.roleName}</span>
+          <div className="flex items-center gap-3 text-xs text-slate-600 shrink-0">
             <button
               type="button"
-              onClick={() => setActiveNav('inventory')}
-              className="px-3.5 py-2 bg-nexora-navy text-white text-xs font-medium rounded-md hover:bg-nexora-navy-hover transition-colors whitespace-nowrap cursor-pointer"
+              onClick={handleSwitchRole}
+              className="nexora-press hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 border border-nexora-border rounded-md hover:border-nexora-teal hover:text-nexora-navy cursor-pointer"
+            >
+              <ArrowLeftRight className="w-3 h-3 text-nexora-teal-dark" />
+              <span>{ROLE_LABELS[role]}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('inventory')}
+              className="nexora-press px-3.5 py-2 bg-nexora-navy text-white text-xs font-medium rounded-md hover:bg-nexora-navy-hover whitespace-nowrap cursor-pointer"
             >
               Open Ledger
             </button>
@@ -260,21 +329,23 @@ export default function App() {
         </header>
 
         <main className="flex-1 p-4 sm:p-8 max-w-[1440px] w-full mx-auto">
-          {activeNav === 'control_tower' && (
-            <ControlTowerView
-              warehouses={whList}
-              onNavigate={(v) => setActiveNav(v as NavId)}
-            />
-          )}
-          {activeNav === 'inventory' && <InventoryView warehouses={whList} />}
-          {activeNav === 'procurement' && <ProcurementView warehouses={whList} />}
-          {activeNav === 'sales' && <SalesFinanceView mode="sales" warehouses={whList} />}
-          {activeNav === 'finance' && <SalesFinanceView mode="finance" warehouses={whList} />}
-          {activeNav === 'warehouse' && <WarehouseLogisticsView />}
-          {activeNav === 'data_hub' && <DataHubView />}
-          {activeNav === 'ai' && <AiAnalyticsView />}
-          {activeNav === 'brand_video' && <BrandVideoView session={session} />}
-          {activeNav === 'admin' && <AdminView />}
+          <div key={activeItem.id} className="nexora-panel-in">
+            {activeItem.id === 'control_tower' && (
+              <ControlTowerView
+                warehouses={whList}
+                onNavigate={(v) => navigateTo(v as NavId)}
+              />
+            )}
+            {activeItem.id === 'inventory' && <InventoryView warehouses={whList} />}
+            {activeItem.id === 'procurement' && <ProcurementView warehouses={whList} />}
+            {activeItem.id === 'sales' && <SalesFinanceView mode="sales" warehouses={whList} />}
+            {activeItem.id === 'finance' && <SalesFinanceView mode="finance" warehouses={whList} />}
+            {activeItem.id === 'warehouse' && <WarehouseLogisticsView />}
+            {activeItem.id === 'data_hub' && <DataHubView />}
+            {activeItem.id === 'ai' && <AiAnalyticsView />}
+            {activeItem.id === 'brand_video' && <BrandVideoView session={session} />}
+            {activeItem.id === 'admin' && <AdminView />}
+          </div>
         </main>
       </div>
     </div>
