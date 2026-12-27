@@ -1,0 +1,6 @@
+{
+  "name": "NEXORA — Unified Business Operations Platform",
+  "description": "Enterprise ERP, immutable inventory ledger, FIFO costing engine, procurement, sales, warehouse, logistics, and AI-powered business intelligence platform for automotive spare-parts distribution.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

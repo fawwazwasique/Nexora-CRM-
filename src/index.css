@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "Public Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* NEXORA Brand Palette — derived directly from NEXORA logo */
+  --color-nexora-navy: #041e2e;
+  --color-nexora-navy-hover: #082f46;
+  --color-nexora-deep: #07293d;
+  --color-nexora-ocean: #056674;
+  --color-nexora-teal: #00b4a6;
+  --color-nexora-teal-dark: #008279;
+  --color-nexora-teal-soft: #e6f7f6;
+  --color-nexora-canvas: #f3f7f8;
+  --color-nexora-border: #d7e5e8;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-nexora-canvas);
+    color: var(--color-nexora-navy);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Subtle brand-harmonized scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #b8ced3;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #7ea3ab;
+}
