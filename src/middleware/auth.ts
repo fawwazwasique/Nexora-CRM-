@@ -60,7 +60,16 @@ const DEFAULT_ROLES = [
   },
 ];
 
+let cachedBootstrap: {
+  org: typeof organizations.$inferSelect;
+  adminRole: typeof roles.$inferSelect;
+  rolesByCode: Map<string, typeof roles.$inferSelect>;
+} | null = null;
+const cachedDemoUsers = new Map<string, AuthUserContext>();
+
 async function ensureBootstrapOrgAndRoles() {
+  if (cachedBootstrap) return cachedBootstrap;
+
   let org = (await db.select().from(organizations).limit(1))[0];
   if (!org) {
     [org] = await db
@@ -81,15 +90,18 @@ async function ensureBootstrapOrgAndRoles() {
     }
   }
 
-  for (const r of DEFAULT_ROLES) {
-    await db
-      .insert(roles)
-      .values(r)
-      .onConflictDoNothing();
+  let allRoles = await db.select().from(roles);
+  const existingCodes = new Set(allRoles.map((r) => r.code));
+  const missingRoles = DEFAULT_ROLES.filter((r) => !existingCodes.has(r.code));
+  if (missingRoles.length > 0) {
+    await db.insert(roles).values(missingRoles).onConflictDoNothing();
+    allRoles = await db.select().from(roles);
   }
 
-  const adminRole = (await db.select().from(roles).where(eq(roles.code, 'admin')).limit(1))[0];
-  return { org, adminRole };
+  const rolesByCode = new Map(allRoles.map((r) => [r.code, r]));
+  const adminRole = rolesByCode.get('admin') ?? allRoles[0];
+  cachedBootstrap = { org, adminRole, rolesByCode };
+  return cachedBootstrap;
 }
 
 const DEMO_ROLE_MAP: Record<
@@ -132,11 +144,17 @@ export const requireAuth = async (
     (!authHeader || !authHeader.startsWith('Bearer ')) &&
     (demoRoleHeader === 'admin' || demoRoleHeader === 'manager' || demoRoleHeader === 'staff')
   ) {
+    const cachedCtx = cachedDemoUsers.get(demoRoleHeader);
+    if (cachedCtx) {
+      req.userContext = cachedCtx;
+      next();
+      return;
+    }
+
     try {
       const cfg = DEMO_ROLE_MAP[demoRoleHeader];
-      const { org, adminRole } = await ensureBootstrapOrgAndRoles();
-      const targetRole =
-        (await db.select().from(roles).where(eq(roles.code, cfg.roleCode)).limit(1))[0] ?? adminRole;
+      const { org, adminRole, rolesByCode } = await ensureBootstrapOrgAndRoles();
+      const targetRole = rolesByCode.get(cfg.roleCode) ?? adminRole;
 
       const existingUsers = await db.select().from(users).where(eq(users.uid, cfg.uid)).limit(1);
       let userRow = existingUsers[0];
@@ -164,7 +182,7 @@ export const requireAuth = async (
           .where(eq(users.id, userRow.id));
       }
 
-      req.userContext = {
+      const ctx: AuthUserContext = {
         id: userRow.id,
         uid: userRow.uid,
         email: userRow.email,
@@ -174,11 +192,14 @@ export const requireAuth = async (
         roleName: targetRole?.name ?? cfg.fallbackRoleName,
         permissions: targetRole?.permissionsJson ?? ['*'],
       };
+      cachedDemoUsers.set(demoRoleHeader, ctx);
+      req.userContext = ctx;
       next();
       return;
     } catch (error) {
+      cachedBootstrap = null;
       console.error('Role session error:', error);
-      res.status(500).json({ error: 'Unable to initialize role session.' });
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to initialize role session.' });
       return;
     }
   }

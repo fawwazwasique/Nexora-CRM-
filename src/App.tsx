@@ -77,18 +77,35 @@ export default function App() {
 
   const visibleNavItems = role ? NAV_ITEMS.filter((item) => item.roles.includes(role)) : NAV_ITEMS;
 
-  const fetchSession = async (targetRole: DemoRoleId) => {
-    setSessionErr(null);
-    setSession(null);
+  const fetchSession = async (targetRole: DemoRoleId, attempt = 0): Promise<void> => {
+    if (attempt === 0) {
+      setSessionErr(null);
+      setSession(null);
+    }
     try {
       setActiveDemoRole(targetRole);
       const res = await authFetch('/api/session');
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || 'Unable to load workspace session.');
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 2) {
+          await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+          return fetchSession(targetRole, attempt + 1);
+        }
+        const text = await res.text().catch(() => '');
+        let message = '';
+        try {
+          const parsed = JSON.parse(text);
+          message = parsed?.error || '';
+        } catch {
+          message = '';
+        }
+        throw new Error(message || `Unable to load workspace session (HTTP ${res.status}).`);
       }
       setSession(await res.json());
     } catch (e) {
+      if (attempt < 2 && !(e instanceof Error && e.message.includes('HTTP 401'))) {
+        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+        return fetchSession(targetRole, attempt + 1);
+      }
       setSessionErr(e instanceof Error ? e.message : 'Unable to connect to workspace.');
     }
   };

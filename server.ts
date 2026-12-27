@@ -92,35 +92,43 @@ app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', service: 'nexora' });
 });
 
-// Session & Bootstrap
+// Session & Bootstrap (demo seeding checked once per boot; queries run in parallel)
+let demoSeedPromise: Promise<void> | null = null;
+function ensureSeedsOnce(orgId: number, userId: number): Promise<void> {
+  if (!demoSeedPromise) {
+    demoSeedPromise = (async () => {
+      await ensureDemoDataSeeded(orgId, userId);
+      await seedBigDemoData(orgId, userId);
+    })().catch((err) => {
+      demoSeedPromise = null;
+      throw err;
+    });
+  }
+  return demoSeedPromise;
+}
+
 app.get('/api/session', requireAuth, async (req: AuthRequest, res) => {
   try {
     const ctx = req.userContext!;
-    await ensureDemoDataSeeded(ctx.organizationId, ctx.id);
-    await seedBigDemoData(ctx.organizationId, ctx.id);
+    await ensureSeedsOnce(ctx.organizationId, ctx.id);
 
-    const [org] = await db
-      .select()
-      .from(organizations)
-      .where(eq(organizations.id, ctx.organizationId))
-      .limit(1);
-    const branchList = await db
-      .select()
-      .from(branches)
-      .where(eq(branches.organizationId, ctx.organizationId));
-    const warehouseList = await db
-      .select()
-      .from(warehouses)
-      .where(eq(warehouses.organizationId, ctx.organizationId))
-      .orderBy(asc(warehouses.id));
-    const unreadNotifs = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(notifications)
-      .where(and(eq(notifications.organizationId, ctx.organizationId), eq(notifications.isRead, false)));
-    const pendingApprovals = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(approvalRequests)
-      .where(and(eq(approvalRequests.organizationId, ctx.organizationId), eq(approvalRequests.status, 'PENDING')));
+    const [[org], branchList, warehouseList, unreadNotifs, pendingApprovals] = await Promise.all([
+      db.select().from(organizations).where(eq(organizations.id, ctx.organizationId)).limit(1),
+      db.select().from(branches).where(eq(branches.organizationId, ctx.organizationId)),
+      db
+        .select()
+        .from(warehouses)
+        .where(eq(warehouses.organizationId, ctx.organizationId))
+        .orderBy(asc(warehouses.id)),
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(notifications)
+        .where(and(eq(notifications.organizationId, ctx.organizationId), eq(notifications.isRead, false))),
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(approvalRequests)
+        .where(and(eq(approvalRequests.organizationId, ctx.organizationId), eq(approvalRequests.status, 'PENDING'))),
+    ]);
 
     res.json({
       user: ctx,
