@@ -2058,9 +2058,14 @@ app.post('/api/admin/seed-big-data', requireAuth, async (req: AuthRequest, res) 
   }
 });
 
-// Mount Vite in dev, static dist/ in production
-const isProd = process.env.NODE_ENV === 'production';
+// Mount Vite in dev, static dist/ in production (or compiled server.js)
+const isProd = process.env.NODE_ENV === 'production' || __filename.endsWith('.js');
 async function startServer() {
+  // Explicit JSON 404 for unmatched API paths
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API route not found.' });
+  });
+
   if (!isProd) {
     const vite = await createViteServer({
       server: { middlewareMode: true },

@@ -98,11 +98,19 @@ export default function App() {
         } catch {
           message = '';
         }
+        if (res.status === 404) {
+          throw new Error(
+            'Backend API (/api/session) returned 404 on this URL. Please re-publish the app so the full-stack Node server is running (not just static files).',
+          );
+        }
         throw new Error(message || `Unable to load workspace session (HTTP ${res.status}).`);
       }
       setSession(await res.json());
     } catch (e) {
-      if (attempt < 2 && !(e instanceof Error && e.message.includes('HTTP 401'))) {
+      if (
+        attempt < 2 &&
+        !(e instanceof Error && (e.message.includes('HTTP 401') || e.message.includes('returned 404')))
+      ) {
         await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
         return fetchSession(targetRole, attempt + 1);
       }
